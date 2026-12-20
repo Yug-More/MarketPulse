@@ -1,175 +1,151 @@
 # MarketPulse
 
-MarketPulse is a retrospective empirical study of machine-learning forecasts for
-financial time series. It asks whether added model complexity produces reliable
-improvements over simple return forecasts when the horizon and historical period
-change. The repository preserves the original course project and adds an audited,
-chronological research pipeline. The results do not establish trading profitability
-or performance on unseen data.
+**Do more complex models reliably beat simple baselines when forecasting stock index returns?**
 
-The study asks whether learned models improve on simple baselines after repeated
-chronological evaluation and multiple-testing correction; how rankings change with
-market period, matched origins, and stochastic seeds; and whether prequential
-prediction intervals retain useful score, coverage, and nesting behavior.
+**355,320** saved forecasts · **282** purged walk-forward folds · **5**&nbsp;procedures · **3**&nbsp;horizons
 
-## Data and scope
+> **No gain over a simple baseline survived Holm correction** in the
+> [declared point-forecast tests](docs/README_EVIDENCE.md#statistical-evidence)
+> across the full study and five-seed follow-up. In the full study,
+> adjusted tests favored random forest over the LSTM in five of six settings.
 
-The experiments use two stored US price-index histories:
+MarketPulse compares three learned models (ordinary least squares, random
+forest and a one-layer LSTM) with two simple baselines (zero return and a
+fixed historical mean). The retrospective study covers the NASDAQ-100 and
+S&P 500 at horizons of **1, 5 and 20 trading sessions**.
 
-- NASDAQ-100 (`^NDX`): 6,289 sessions from 2000-01-03 through 2024-12-31.
-- S&P 500 (`^GSPC`): 23,323 sessions from 1927-12-30 through 2020-11-04.
+[Manuscript (PDF)](paper/MarketPulse_Research_Paper.pdf) · [Reproduce](#reproduce) · [Results](#point-forecasts) · [Uncertainty](#robustness-and-uncertainty) · [Evidence](docs/README_EVIDENCE.md)
 
-The files do not have complete acquisition timestamps, exact source versions, or
-license records. The NASDAQ preprocessing notebook records a yfinance export but
-not when it was retrieved; the S&P file is described as a Kaggle download without
-a retained source URL. The inputs are closing-price indexes, not dividend-adjusted
-total-return series. The early S&P history predates the modern index. Both files
-were used during the project, so chronology alone cannot establish that any period
-was previously unseen. See [data provenance](data/README.md) and [research
-limitations](docs/RESEARCH_LIMITATIONS.md).
+## Research software
 
-## Method
+- **Preventing leakage.** The [walk-forward runner](src/marketpulse/experiments/walkforward.py) purges overlapping labels by horizon, builds [features](src/marketpulse/features.py) from prices available at forecast time and fits scalers on training data alone.
+- **Handling delayed outcomes.** The [calibrator](src/marketpulse/evaluation/adaptive_calibration.py) updates intervals only after returns become observable.
+- **Testing differences.** [Paired loss tests](src/marketpulse/evaluation/reliability.py) account for serial dependence and correct for multiple comparisons.
+- **Verifying results.** Reviewers can [recompute statistics](src/marketpulse/scientific_review.py) from saved forecasts without retraining. [Recovery checks](src/marketpulse/experiments/recovery.py) verify input hashes, fold boundaries and settings.
 
-The target is the forward log change in closing price over 1, 5, or 20 trading
-sessions. A 282-fold expanding-window study stores 355,320 out-of-sample forecasts.
-Each fold uses purged training, validation, and test windows; all five procedures
-share the same test origins. The walk-forward protocol and boundaries are described
-in [the methodology](docs/WALKFORWARD_METHODOLOGY.md).
+[Workflow diagram](docs/README_EVIDENCE.md#research-workflow) · [114 tests passed](https://github.com/Yug-More/MarketPulse/actions/runs/50582116244/job/156077354447) in the full PyTorch environment on PR #19.
 
-The procedures are zero return, the embargoed training-target mean, standardized
-linear regression, random forest, and a one-layer sequence LSTM. The LSTM and
-random forest are stochastic; additional seed sensitivity covers selected folds,
-not the full history. Statistical comparisons use paired losses, dependence-aware
-HAC or moving-block calculations, and separate Holm families for the original,
-expanded, and interval studies. See the [statistical methods](docs/STATISTICAL_RELIABILITY.md)
-and [robustness reports](docs/PHASE10_ROBUSTNESS.md).
+## Walk-forward design
 
-```mermaid
-flowchart LR
-    A[Stored index closes] --> B[Validate data and build causal features]
-    B --> C[Forward log-return targets<br/>1, 5, 20 sessions]
-    C --> D[Purged expanding-window folds]
-    D --> E[Five forecast procedures<br/>shared test origins]
-    E --> F[Saved prediction records]
-    F --> G[Paired-loss and seed analyses]
-    F --> H[Prequential interval analyses]
-    G --> I[Evidence-bound tables and figures]
-    H --> I
-    I --> J[Manuscript and audit]
-```
+At each session close, the target is the log return over the next *h*
+sessions, `log(C[t+h] / C[t])`. All five procedures share [71,064 distinct
+index–date–horizon origins](docs/final_metrics.json). Overlapping returns
+and shared training histories make these observations dependent.
 
-The diagram summarizes the saved retrospective workflow. The fold generator
-purges labels whose forward outcomes overlap later blocks; later outcomes still
-enter subsequent training folds, so the evaluated histories are chronological
-but not permanently held out.
+Each fold starts with at least 2,520 training origins, followed by 252 for
+validation and 252 for testing. Purging removes any earlier example whose
+outcome falls on or after the next block’s first date.
 
-## Verified findings
+<picture>
+  <source media="(max-width: 700px)" srcset="docs/assets/readme/walk-forward-mobile.svg">
+  <img width="820" src="docs/assets/readme/walk-forward.svg" alt="First three NASDAQ-100 five-session folds. Training expands by 252 origins. In December 2011 the last validation origin is the 7th. The five excluded origins run from the 8th to the 14th. The first test forecast on the 15th targets the 22nd.">
+</picture>
 
-![Baseline-relative MSE skill across models, horizons, and evaluation populations](paper/figures/point_skill.png)
+*Figure 1. First three [NASDAQ-100 five-session folds](results/walkforward/full/fold_plan.json).*
+The slashes omit a shared training prefix. December 8 is excluded from
+validation because its return ends on December 15, the first test date.
 
-The figure uses saved forecast errors; positive skill means lower MSE than the
-specified baseline. Native and matched populations are distinct descriptive samples.
+## Point forecasts
 
-In native pooled RMSE, random forest ranks first in three of six index/horizon
-cells; a simple baseline ranks first in the other three. No random-forest gain over
-either simple baseline survives the original 18-comparison Holm correction, and no
-machine-learning gain over a simple baseline survives the separate expanded
-30-comparison family. The original comparisons do show corrected evidence of
-higher random-forest loss than both simple baselines for S&P 500 at horizon 20.
-LSTM has the highest native pooled RMSE in all six cells. These are conditional
-retrospective results; nonsignificance does not establish equivalence or universal
-model inferiority. Full findings, null results, and sample definitions are in
-[FINAL_RESEARCH_RESULTS.md](docs/FINAL_RESEARCH_RESULTS.md).
+Random forest had the lowest [pooled root mean squared error](results/walkforward/full/pooled_metrics.csv)
+in three of six index–horizon combinations. The LSTM ranked last in all six.
+The primary point-forecast tests excluded ordinary least squares (OLS).
 
-The uncertainty study evaluates fixed and four bounded, delayed-feedback adaptive
-interval variants. The designated adaptive variant has 20 Holm-adjusted interval
-score improvements among 60 primary comparisons, limited to S&P 500 horizons 1 and
-5 against trailing calibration. This score result coexists with 90% interval
-undercoverage at long horizons and 1,494 crossings between nominal 80% and 90%
-intervals among 347,500 eligible designated-method pairs. Intervals are empirical
-diagnostics: no distribution-free coverage guarantee is claimed. See the
-[adaptive uncertainty report](docs/PHASE11_ADAPTIVE_UNCERTAINTY.md).
+On the S&P 500 at one session, random forest reduced mean squared error
+(MSE) by **1.31%** relative to zero return. The two-sided *p* value rose
+from **0.028 to 0.311** after adjustment for 18 comparisons. At 20 sessions
+on the same index, **both baselines beat the forest** after adjustment.
 
-The Phase 9 historical rehearsal tested infrastructure only. Independent
-chronological validation remains unavailable; no new unexposed, provenance-complete
-market data or prospective outcomes are in the repository. The [scientific
-verification report](docs/SCIENTIFIC_VERIFICATION_REPORT.md) is an adversarial
-computational review of existing evidence, not independent dataset validation or
-external human peer review.
+<picture>
+  <source media="(max-width: 700px)" srcset="docs/assets/readme/paired-skill-mobile.svg">
+  <img width="820" src="docs/assets/readme/paired-skill.svg" alt="Random forest versus zero return, historical mean and LSTM at every horizon. The only adjusted differences against simple baselines favor both baselines on the S&amp;P 500 at 20 sessions. Forest beats LSTM except on the NASDAQ-100 at 20 sessions after adjustment.">
+</picture>
 
-## Reproduce the saved evidence
+*Figure 2. Random forest against [three comparators](paper/tables/original_primary.csv).*
+Positive values indicate a reduction in MSE for the forest. Bars show
+marginal 95% moving-block bootstrap confidence intervals. Bold values mark Holm-adjusted *p* < 0.05 for paired
+squared-loss tests. Only the tests receive the correction.
 
-Python 3.11 or newer is required. For the full research and development checks:
+A nonsignificant result does not establish equivalence.
+The [note on manuscript §8.2](docs/README_EVIDENCE.md#manuscript-comparator-note)
+explains where the draft attributes the S&P 500 20-session historical-mean
+estimate to the zero-return baseline.
+
+## Robustness and uncertainty
+
+**Rankings depend on the sample.** Restricting evaluation to [shared origin
+and target dates](results/robustness/matched/metrics.csv) changed the five-session
+S&P 500 leader from the historical mean to OLS. The follow-up covered 30
+selected folds across all settings. For the NASDAQ-100 at 20 sessions, the
+LSTM ranked first with one seed and last with two others.
+[See the five-seed rankings.](docs/README_EVIDENCE.md#seed-sensitivity)
+
+**Better scores can accompany worse coverage.** The interval score rewards
+narrow intervals and penalizes misses. Adaptive calibration improved on the
+fixed trailing rule in [20 of 60 adjusted score comparisons](paper/tables/adaptive_primary.csv),
+all on the S&P 500 at one or five sessions.
+
+<picture>
+  <source media="(max-width: 700px)" srcset="docs/assets/readme/intervals-mobile.svg">
+  <img width="820" src="docs/assets/readme/intervals.svg" alt="With zero-return centers, 90% adaptive intervals fall short of nominal coverage at 20 sessions on both indexes. Average score differences favor adaptation in all six settings, with adjusted evidence only at the two shorter S&amp;P 500 horizons.">
+</picture>
+
+*Figure 3. [Adaptive 90% intervals](paper/tables/interval_metrics.csv) around zero return.*
+Negative values indicate undercoverage in the first panel and a better
+adaptive score in the second. Bars show marginal 95% block intervals.
+
+For these 90% intervals on the S&P 500 at 20 sessions, the mean score fell
+from 0.1897 to 0.1877.
+That difference was inconclusive after correction. Coverage **fell from
+88.54% to 87.67%**. Across settings, adaptive 80% intervals extended outside
+their 90% counterparts in [1,494 of 347,500 eligible pairs](results/phase11/diagnostics.csv).
+
+## Reproduce
+
+Use Bash and Python 3.11 or newer from the root of a full Git clone.
+The research dependencies include PyTorch and Matplotlib. The saved
+study requires no new market data.
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -e ".[research,dev]"
-.venv/bin/python -m pytest
-.venv/bin/ruff check .
-.venv/bin/ruff format --check .
-.venv/bin/python scripts/final_synthesis.py verify
-.venv/bin/python scripts/publication_assets.py verify
-.venv/bin/python scripts/manuscript.py verify
+python -m pip install -e \
+  ".[research,dev]"
+python -m pytest
 ```
 
-To rerun the six saved-study audits, use a fresh output directory because prior
-logs are preserved:
+Check archived counts, targets and evidence hashes without refitting.
 
 ```bash
-audit_dir="/tmp/marketpulse-audit-$(date +%Y%m%d%H%M%S)"
-.venv/bin/python scripts/audit_all_research.py --output "$audit_dir"
+python -m \
+  marketpulse.frozen_metrics \
+  verify
 ```
 
-The figures and tables can be regenerated from the committed result files. Full
-model refitting is a separate, more expensive operation; weights for the historical
-fits are not saved. The 210 recovered folds lack original execution revision and
-environment records. The [reproducibility guide](docs/REPRODUCIBILITY_GUIDE.md)
-explains what can be reconstructed, required tools, and the remaining limits.
+[Reproducibility guide and troubleshooting](docs/REPRODUCIBILITY_GUIDE.md) · [Smoke fit, audits and refitting](docs/README_EVIDENCE.md#running-additional-checks) · [Regenerate figures](docs/README_EVIDENCE.md#figure-sources)
 
-## Research artifacts
+## Research limits
 
-- [Frozen application metrics](docs/FINAL_PROJECT_METRICS.md),
-  [graduate application summaries](docs/GRADUATE_APPLICATION_SUMMARY.md), and
-  [final validation report](docs/FINAL_VALIDATION_REPORT.md). The canonical 355,320
-  records represent 71,064 index/horizon origins and 23,726 index/date pairs;
-  none of these counts establishes independent trials. Run
-  `python -m marketpulse.frozen_metrics verify` to check the frozen denominators,
-  pooled scores, and evidence hashes.
-- [Prioritized finalization audit](docs/FINALIZATION_AUDIT.md), including the
-  architecture map and unresolved source/provenance limits.
+Both [index histories](data/README.md) informed development. Source records
+are incomplete and redistribution rights remain unresolved. The [historical rehearsal](docs/PHASE9_INDEPENDENT_VALIDATION.md)
+used familiar data. Independent prospective validation remains open.
 
-- [Research manuscript (Markdown)](paper/MarketPulse_Research_Paper.md) and
-  [compiled PDF](paper/MarketPulse_Research_Paper.pdf).
-- [Claim-to-evidence audit](paper/CLAIM_EVIDENCE_AUDIT.md), references, source
-  tables, and publication figures under [`paper/`](paper/).
-- [Academic reviewer-style assessment](docs/ACADEMIC_REVIEW_REPORT.md), including
-  findings that need new data or external review.
-- [Final findings](docs/FINAL_RESEARCH_RESULTS.md) and
-  [contribution boundaries](docs/RESEARCH_CONTRIBUTIONS.md).
-- [Methods](docs/WALKFORWARD_METHODOLOGY.md), [results](docs/WALKFORWARD_RESULTS.md),
-  [prospective intake protocol](docs/PROSPECTIVE_INTAKE.md), and
-  [quality assurance](docs/PHASE16_FINAL_QUALITY_ASSURANCE.md) and
-  [final research handoff](docs/PHASE18_FINAL_HANDOFF.md).
-- Original notebooks and contributor history are documented in
-  [the repository audit](docs/REPOSITORY_AUDIT.md). Historical rehearsal results
-  are not independent confirmation.
+Unsaved weights and [missing execution records for 210 folds](docs/RECOVERY.md)
+prevent exact historical replay. The study provides no distribution-free
+coverage guarantee and evaluates neither trading costs nor profitability.
+This research provides no investment advice.
 
-The manuscript is a qualified retrospective draft. External scientific review,
-authorship decisions, source-data provenance and rights review, and genuinely
-independent chronological evidence remain necessary before stronger claims or
-submission to a venue.
+## Citation and contributors
 
-## Contributors
+[*MarketPulse: Retrospective Evidence on Forecast Complexity, Temporal Robustness, and Delayed Uncertainty Calibration*](paper/MarketPulse_Research_Paper.md)
+by Yug More is an unpublished draft without external peer review. Cite the
+repository revision used. Final submission authorship and consent remain open.
 
-Yug More (`Yug-More`) and Srihan Cheemangunta (`srihanrc`) contributed to the
-original course project. Git history attributes the NASDAQ notebooks and data to
-Yug More, the S&P notebooks and data to Srihan Cheemangunta, and README work to both.
-Later research development is recorded in the commit history. See
-[contribution boundaries](docs/FINAL_PROJECT_METRICS.md#project-and-contribution-boundaries)
-before using individual application claims.
+Yug More (`Yug-More`) contributed the NASDAQ-100 notebooks and data to the
+original course project. Srihan Cheemangunta (`srihanrc`) contributed the S&P 500
+notebooks and data. Both edited the README. Later commits under `Yug-More`
+record the research package, audits and finalization.
 
-## License and data rights
+[Course project audit](docs/REPOSITORY_AUDIT.md) · [Contribution boundaries](docs/FINAL_PROJECT_METRICS.md#project-and-contribution-boundaries) · [Research evidence](docs/README_EVIDENCE.md)
 
-The repository has no project license file. Source-data acquisition and
-redistribution rights remain incompletely documented; see [data provenance](data/README.md).
+The repository has no project license file.
